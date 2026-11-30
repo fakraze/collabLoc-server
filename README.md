@@ -16,7 +16,7 @@
 
 ## Github 連結
 
-- server: https://github.com/fakraze/collabLoc-server
+- server: https://github.com/snowycorn/CollabLoc-server
 - client: https://github.com/snowycorn/CollabLoc-client
 - local receiver: https://github.com/snowycorn/CollabLoc-Local-Receiver
 
@@ -178,7 +178,7 @@ outputs/<project_name>/
 
 定位使用的三維模型為 `outputs/<project_name>/sfm_superpoint+NN/`。特徵與匹配檔名以實際 pipeline 輸出為準。
 
-### 2.2 方法 B：直接使用 hloc SfM（替代方案）
+### 2.2 方法 B：直接由 Server 建模（較簡單但較容易失敗,因為 SuperPoint 特徵比 Colmap 的 SIFT 少）
 
 將資料庫影像放入 `datasets/<project_name>/db_images/`，執行：
 
@@ -196,23 +196,17 @@ python3 -m hloc.pipelines.VBgps.Sfm --name <project_name>
 
 ## 3. 提取定位特徵（Feature Extraction）
 
-無論採用何種建模方式，完成建模後皆需提取定位用特徵。
+方法 A 與方法 B 完成建模後，都必須執行以下指令提取定位用特徵：
 
 ```bash
 python3 -m hloc.pipelines.VBgps.extract_features --name <project_name>
+# 選用:--model RAFT/models/raft-small.pth --small
+# GPU 記憶體不足時,拿掉選用參數
 ```
 
-如需使用原交接流程中的 RAFT small 模型：
-
-```bash
-python3 -m hloc.pipelines.VBgps.extract_features \
-    --name <project_name> \
-    --model RAFT/models/raft-small-old.pth \
-    --small
-```
-
-- 請先確認指定 RAFT 權重存在。
-- GPU 記憶體不足時，依原交接說明可嘗試移除上述選用參數；實際記憶體需求依程式行為而定。
+- 基本指令提取 NetVLAD 全域特徵；加上選用參數後，也會預先提取 RAFT 光流特徵。無需將兩種指令各執行一次。
+- 選用參數使用 `resources.py` 下載的官方 `raft-small.pth`，並搭配 `--small`。
+- 若已預先提取 RAFT 特徵，第 4.2 節可使用 `preload_flow_feats: True`；若未提取，且輸出目錄中沒有既有 RAFT 特徵，請設為 `False`，讓 Server 在定位時按需計算。這不會取消第 4.5 節的 RAFT 權重需求，也不保證定位時不會遇到 GPU 記憶體不足。
 - `extract_db_global` 已棄用，請改用 `extract_features`。
 
 ## 4. Server 與 Android Client 設定
@@ -257,7 +251,7 @@ python3 -m hloc.pipelines.VBgps.extract_features \
 ```bash
 python3 -m hloc.pipelines.VBgps.collabloc \
     --config config/<project_name>.yaml \
-    --model RAFT/models/raft-small-old.pth \
+    --model RAFT/models/raft-small.pth \
     --small
 ```
 
@@ -410,7 +404,7 @@ conda env create -f arcore_eval_offline/collabloc-eval.yml
 | --- | --- | --- |
 | `third_party/SuperGluePretrainedNetwork/models/weights/model_epoch_51.pth` | 約 2.0 GB | 自訓練 SuperGlue3D 完整模型，由 `load_sg3d.py` 以 `torch.load` 載入，供 `hloc/matchers/superglue3d.py` 使用 |
 | `third_party/SuperGluePretrainedNetwork/models/weights/model_statedict_epoch_51.pth` | 約 48 MB | 同一模型的 state_dict 版本；目前程式未實際載入 |
-| `RAFT/models/` | — | RAFT 權重，例如 `raft-small-old.pth`、`raft-small.pth` |
+| `RAFT/models/` | — | 本流程使用官方 `raft-small.pth`，由 `resources.py` 下載 |
 
 SuperGlue3D 對應 `match_features.confs['superglue3d']`，在 `hloc/pipelines/Aachen/pipeline_2d3d.py` 中有使用。`match_features.py` 雖記錄 state_dict 檔名，但 `load_sg_model` 未使用該設定。只有使用相關 pipeline 時才需準備對應自訓練權重。
 
@@ -446,3 +440,17 @@ SuperGlue3D 對應 `match_features.confs['superglue3d']`，在 `hloc/pipelines/A
 - `RAFT/` 已移除原本的 `.git`。
 
 詳細來源及版本資訊請見 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+## resources.py 下載檔案清單
+
+執行 `python3 resources.py download` 會下載以下資源，所有儲存路徑皆相對於 `resources.py` 所在的專案根目錄。已通過 SHA-256 校驗的檔案會跳過。
+
+| 資源 | 下載來源 | 儲存路徑 |
+| --- | --- | --- |
+| NetVLAD | [ETH CVG：Pitts30K_struct.mat](https://cvg-data.inf.ethz.ch/hloc/netvlad/Pitts30K_struct.mat) | `third_party/netvlad/VGG16-NetVLAD-Pitts30K.mat` |
+| SuperPoint | [Magic Leap GitHub：superpoint_v1.pth](https://raw.githubusercontent.com/magicleap/SuperGluePretrainedNetwork/master/models/weights/superpoint_v1.pth) | `third_party/SuperGluePretrainedNetwork/models/weights/superpoint_v1.pth` |
+| 官方 RAFT 權重壓縮檔 | [Dropbox：models.zip](https://dl.dropboxusercontent.com/s/4j4z58wuv8o0mfz/models.zip) | `.cache/resources/raft-official.zip`，並從中解壓 `models/raft-small.pth` 至 `RAFT/models/raft-small.pth` |
+| pycolmap 0.0.1 wheel（Python 3.7、Linux x86_64） | [PyPI：pycolmap wheel](https://files.pythonhosted.org/packages/12/8c/5a07ea4a036015d86702bcb224bb8c2f4d35868ed3c2a9ca1fdac76c361f/pycolmap-0.0.1-cp37-cp37m-manylinux2014_x86_64.whl) | `.cache/resources/pycolmap-0.0.1-cp37-cp37m-manylinux2014_x86_64.whl` |
+
+- pycolmap wheel 只會下載，不會安裝；環境安裝請依 `collabloc.yml`。
+- 自訓練 SuperGlue3D 權重不在下載清單內；使用相關 pipeline 時需另外取得。
